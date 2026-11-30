@@ -1,13 +1,13 @@
 #pragma once
 
 /**
- * Zones de recalage et séquences, lues dans un fichier YAML (config/recalage_2026.yaml).
+ * Séquence de recalage, lue dans un fichier YAML (config/recalage_2026.yaml).
  *
  * Sans ROS, comme goal_logic : testable seul (test/test_recalage_sequence.cpp).
  * Documentation pour l'utilisateur : commentaires de config/recalage_2026.yaml.
  *
- * Une erreur dans une zone la désactive (message dans RecalageConfig::errors) sans toucher aux
- * autres zones, ni au reste de la stratégie.
+ * Une erreur dans le fichier désactive le recalage (message dans Config::error), sans toucher au
+ * reste de la stratégie.
  */
 
 #include <string>
@@ -36,12 +36,11 @@ struct Step
 {
     enum class Type
     {
-        WALL,   // dos au mur, correction, dégagement
-        GOTO,   // aller en (x, y)
-        ROTATE, // s'orienter vers theta
-        START   // retour à la pose de départ
+        WALL,  // dos au mur, correction, dégagement
+        GOTO,  // aller en (x, y)
+        ROTATE // s'orienter vers theta
     };
-    Type type = Type::START;
+    Type type = Type::GOTO;
     Wall wall = Wall::X_MIN;
     double clearance = 0.; // m
     double x = 0., y = 0.; // m
@@ -49,22 +48,17 @@ struct Step
     std::string text;      // texte d'origine, pour les logs et l'IHM
 };
 
-/// Zone prête à l'emploi pour la couleur du robot
-struct Zone
-{
-    std::string name;
-    std::string label;
-    Pose2D pose; // où on pose le robot
-    std::vector<Step> steps;
-};
-
+/// Recalage prêt à l'emploi pour la couleur du robot
 struct Config
 {
-    std::string default_zone;
-    std::vector<Zone> zones;
-    std::vector<std::string> errors; // une ligne par problème
+    Pose2D pose;             // où on pose le robot
+    std::vector<Step> steps; // le retour à la pose de départ n'en fait pas partie
+    std::string error;       // vide si le fichier est utilisable
 
-    const Zone* find(const std::string& a_name) const;
+    bool valid() const
+    {
+        return error.empty() && !steps.empty();
+    }
 };
 
 /// Lit une étape. En cas d'erreur, renvoie false et remplit a_error.
@@ -76,7 +70,7 @@ Step mirror(const Step& a_step);
 
 /**
  * @param a_yaml contenu du fichier
- * @param a_is_blue couleur du robot : en jaune, les poses et séquences sont symétrisées, sauf
+ * @param a_is_blue couleur du robot : en jaune, la pose et la séquence sont symétrisées, sauf
  *                  pose_yellow / sequence_yellow qui sont prises telles quelles
  * @param a_start_pose pose de départ du launch (pour "pose: launch"), jamais symétrisée
  */

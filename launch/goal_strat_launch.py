@@ -38,7 +38,7 @@ def generate_launch_description():
         'use_lidar_loc',
         default_value='False'
     )
-    # Zones de recalage et leurs séquences
+    # Séquence de recalage
     recalage_file_launch_arg = DeclareLaunchArgument(
         'recalage_file',
         default_value=PathJoinSubstitution([
@@ -60,7 +60,7 @@ def generate_launch_description():
             executable='goal_strategy_node',
             name='goal_strat',
             parameters=[{"use_sim_time": use_sim_time_value},
-                        # Pose de départ, cible de go_to_start (même valeur que map_odom_publisher)
+                        # Pose de départ, où le recalage ramène le robot (même valeur que map_odom_publisher)
                         {"start_pose.x": ParameterValue(xRobotPos_value, value_type=float)},
                         {"start_pose.y": ParameterValue(yRobotPos_value, value_type=float)},
                         {"start_pose.theta": ParameterValue(zRobotOrientation_value, value_type=float)},

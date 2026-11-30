@@ -9,7 +9,7 @@
  *   - publisher / subscriber / service wiring regressions (renamed topic, dropped
  *     QoS, ...),
  *   - the INIT -> WAIT_TIRETTE -> RUN state transition triggered by the tirette,
- *   - the pre-match state and recalage zones published for the IHM.
+ *   - the pre-match state and recalage pose published for the IHM.
  *
  * IMPORTANT: Etape stores its strategy graph in process-global static storage, so
  * only ONE GoalStrat (which builds a Coupe20XX graph in init()) may exist per test
@@ -193,20 +193,18 @@ TEST_F(GoalStratNodeTest, AdvertisesGrabFlipDropService)
 #endif
 
 // ---------------------------------------------------------------------------
-// Pre-match state and recalage zones (IHM)
+// Pre-match state and recalage pose (IHM)
 // ---------------------------------------------------------------------------
 
-TEST_F(GoalStratNodeTest, PublishesRecalageZonesToLateSubscribers)
+TEST_F(GoalStratNodeTest, PublishesRecalagePoseToLateSubscribers)
 {
-    krabi_msgs::msg::RecalageZones::SharedPtr zones;
-    auto sub = node_->create_subscription<krabi_msgs::msg::RecalageZones>(
-      "recalage_zones",
+    geometry_msgs::msg::PoseStamped::SharedPtr pose;
+    auto sub = node_->create_subscription<geometry_msgs::msg::PoseStamped>(
+      "recalage_pose",
       rclcpp::QoS(1).transient_local(),
-      [&](const krabi_msgs::msg::RecalageZones::SharedPtr msg) { zones = msg; });
-    ASSERT_TRUE(spin_until([&]() { return zones != nullptr; }));
-    EXPECT_EQ(zones->default_zone, "depart");
-    EXPECT_GE(zones->zones.size(), 1u);
-    EXPECT_TRUE(zones->errors.empty());
+      [&](const geometry_msgs::msg::PoseStamped::SharedPtr msg) { pose = msg; });
+    ASSERT_TRUE(spin_until([&]() { return pose != nullptr; }));
+    EXPECT_EQ(pose->header.frame_id, "map");
 }
 
 // Without the tirette, and without map_odom_publisher: the request is accepted, then fails with

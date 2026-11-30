@@ -22,7 +22,7 @@ Notes:
   - I don't care, because the graph is hand made, has only ~30 vertices, so the compute time is negligible (even when it was computed on a microcontroler)
 - there are quite a lot of added functionnalities, such as handling situations were an etape is unreachable, having multiple etapes for one action (ex: the same caisses can be taken from several places), activating an etape only after completing another, etc.
 
-**Recalage on the borders before the match** (zones, sequences, GUI states, start pose): see [docs/RECALAGE.md](docs/RECALAGE.md).
+**Recalage on the borders before the match** (sequence, GUI states, start pose): see [docs/RECALAGE.md](docs/RECALAGE.md).
 
 **For the engine internals** (how `update()` / Dijkstra / the `EtapeType` flags work, plus a "add your first etape" walkthrough), see [docs/ENGINE.md](docs/ENGINE.md).
 

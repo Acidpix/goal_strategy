@@ -1514,8 +1514,8 @@ void GoalStrat::loop()
     switch (m_state)
     {
     case State::WAIT_TIRETTE_IN:
-        // Action avant match demandée (recalage / go_to_start), possible sans tirette : bloquant
-        if (handlePreMatchRequest())
+        // Recalage demandé, possible sans tirette : bloquant
+        if (handleRecalageRequest())
         {
             break;
         }
@@ -1541,8 +1541,8 @@ void GoalStrat::loop()
         m_state = State::WAIT_TIRETTE;
         break;
     case State::WAIT_TIRETTE:
-        // Action avant match demandée (recalage / go_to_start) : bloquant
-        if (handlePreMatchRequest())
+        // Recalage demandé : bloquant
+        if (handleRecalageRequest())
         {
             break;
         }

@@ -1,5 +1,5 @@
 /**
- * Lecture des zones de recalage (YAML) : pure logique, sans ROS.
+ * Lecture de la séquence de recalage (YAML) : pure logique, sans ROS.
  */
 
 #include <cmath>
@@ -20,80 +20,67 @@ namespace
 const Pose2D START{ -1.159, -0.692, -M_PI / 2 };
 
 const char* GOOD = R"(
-default_zone: a
-zones:
-  a:
-    label: Zone A
-    pose: launch
-    sequence: [wall X_MIN 0.10, wall Y_MIN 0.2, start]
-  b:
-    pose: -0.9 0.75 -90
-    sequence: [wall Y_MAX 0.1, goto -1.0 0.2, rotate 45, start]
+pose: -0.9 0.75 -90
+sequence: [wall Y_MAX 0.1, goto -1.0 0.2, rotate 45, wall X_MIN 0.3]
 )";
 } // namespace
 
 TEST(RecalageSequence, LoadsBlue)
 {
     const Config c = load(GOOD, true, START);
-    ASSERT_TRUE(c.errors.empty()) << c.errors.front();
-    ASSERT_EQ(c.zones.size(), 2u);
-    EXPECT_EQ(c.default_zone, "a");
-
-    const auto* a = c.find("a");
-    ASSERT_NE(a, nullptr);
-    EXPECT_EQ(a->label, "Zone A");
-    EXPECT_DOUBLE_EQ(a->pose.x, START.x);
-    EXPECT_DOUBLE_EQ(a->pose.theta, START.theta);
-    ASSERT_EQ(a->steps.size(), 3u);
-    EXPECT_EQ(a->steps[0].wall, Wall::X_MIN);
-    EXPECT_DOUBLE_EQ(a->steps[1].clearance, 0.2);
-    EXPECT_EQ(a->steps[2].type, Step::Type::START);
-
-    const auto* b = c.find("b");
-    ASSERT_NE(b, nullptr);
-    EXPECT_EQ(b->label, "b") << "label par défaut = nom";
-    EXPECT_NEAR(b->pose.theta, -M_PI / 2, 1e-9);
-    EXPECT_NEAR(b->steps[2].theta, M_PI / 4, 1e-9);
+    ASSERT_TRUE(c.valid()) << c.error;
+    EXPECT_DOUBLE_EQ(c.pose.x, -0.9);
+    EXPECT_NEAR(c.pose.theta, -M_PI / 2, 1e-9);
+    ASSERT_EQ(c.steps.size(), 4u);
+    EXPECT_EQ(c.steps[0].wall, Wall::Y_MAX);
+    EXPECT_NEAR(c.steps[2].theta, M_PI / 4, 1e-9);
+    EXPECT_DOUBLE_EQ(c.steps[3].clearance, 0.3);
 }
 
 TEST(RecalageSequence, YellowIsMirrored)
 {
     const Config c = load(GOOD, false, START);
-    const auto* a = c.find("a");
-    ASSERT_NE(a, nullptr);
-    EXPECT_DOUBLE_EQ(a->pose.x, START.x) << "pose: launch n'est jamais symétrisée";
-    EXPECT_EQ(a->steps[0].wall, Wall::X_MAX);
-    EXPECT_EQ(a->steps[1].wall, Wall::Y_MIN) << "les murs Y ne changent pas";
+    ASSERT_TRUE(c.valid()) << c.error;
+    EXPECT_DOUBLE_EQ(c.pose.x, 0.9);
+    EXPECT_DOUBLE_EQ(c.pose.y, 0.75);
+    EXPECT_NEAR(c.pose.theta, -M_PI / 2, 1e-9);
+    EXPECT_EQ(c.steps[0].wall, Wall::Y_MAX) << "les murs Y ne changent pas";
+    EXPECT_DOUBLE_EQ(c.steps[1].x, 1.0);
+    EXPECT_NEAR(c.steps[2].theta, 3 * M_PI / 4, 1e-9);
+    EXPECT_EQ(c.steps[3].wall, Wall::X_MAX);
+}
 
-    const auto* b = c.find("b");
-    ASSERT_NE(b, nullptr);
-    EXPECT_DOUBLE_EQ(b->pose.x, 0.9);
-    EXPECT_DOUBLE_EQ(b->pose.y, 0.75);
-    EXPECT_NEAR(b->pose.theta, -M_PI / 2, 1e-9);
-    EXPECT_DOUBLE_EQ(b->steps[1].x, 1.0);
-    EXPECT_NEAR(b->steps[2].theta, 3 * M_PI / 4, 1e-9);
+TEST(RecalageSequence, PoseDefaultsToTheLaunchPoseNeverMirrored)
+{
+    for (const char* yaml : { "sequence: [wall X_MIN 0.1]",
+                              "{pose: launch, sequence: [wall X_MIN 0.1]}" })
+    {
+        for (const bool blue : { true, false })
+        {
+            const Config c = load(yaml, blue, START);
+            ASSERT_TRUE(c.valid()) << c.error;
+            EXPECT_DOUBLE_EQ(c.pose.x, START.x);
+            EXPECT_DOUBLE_EQ(c.pose.theta, START.theta);
+        }
+    }
 }
 
 TEST(RecalageSequence, ExplicitYellowIsNotMirrored)
 {
     const char* yaml = R"(
-default_zone: a
-zones:
-  a:
-    pose: -1.0 0.2 0
-    pose_yellow: 1.1 0.3 90
-    sequence: [wall X_MIN 0.1]
-    sequence_yellow: [wall Y_MIN 0.1, wall X_MAX 0.2]
+pose: -1.0 0.2 0
+pose_yellow: 1.1 0.3 90
+sequence: [wall X_MIN 0.1]
+sequence_yellow: [wall Y_MIN 0.1, wall X_MAX 0.2]
 )";
     const Config y = load(yaml, false, START);
-    ASSERT_NE(y.find("a"), nullptr);
-    EXPECT_DOUBLE_EQ(y.find("a")->pose.x, 1.1);
-    EXPECT_NEAR(y.find("a")->pose.theta, M_PI / 2, 1e-9);
-    ASSERT_EQ(y.find("a")->steps.size(), 2u);
-    EXPECT_EQ(y.find("a")->steps[1].wall, Wall::X_MAX);
+    ASSERT_TRUE(y.valid()) << y.error;
+    EXPECT_DOUBLE_EQ(y.pose.x, 1.1);
+    EXPECT_NEAR(y.pose.theta, M_PI / 2, 1e-9);
+    ASSERT_EQ(y.steps.size(), 2u);
+    EXPECT_EQ(y.steps[1].wall, Wall::X_MAX);
 
-    const Config b = load(yaml, true, START);
-    EXPECT_EQ(b.find("a")->steps.size(), 1u);
+    EXPECT_EQ(load(yaml, true, START).steps.size(), 1u);
 }
 
 TEST(RecalageSequence, BadStepsAreRefused)
@@ -112,7 +99,7 @@ TEST(RecalageSequence, BadStepsAreRefused)
                               "goto nan 0",
                               "rotate",
                               "rotate 90deg",
-                              "start now",
+                              "start",
                               "Wall X_MIN 0.1",
                               "avance 0.1" })
     {
@@ -123,55 +110,33 @@ TEST(RecalageSequence, BadStepsAreRefused)
     }
 }
 
-// Une zone fausse est désactivée, les autres restent utilisables
-TEST(RecalageSequence, BadZoneIsDisabledOthersStay)
+// Un fichier faux désactive le recalage, avec la raison, sans jamais lever d'exception
+TEST(RecalageSequence, BadFileDisablesTheRecalage)
 {
-    const std::string bad_zones[] = {
-        "{pose: launch, sequence: [wall NORD 0.1]}",               // mur inconnu
-        "{pose: launch, sequence: [goto 0 0, start]}",             // aucun mur
-        "{pose: launch, sequence: []}",                            // vide
-        "{pose: launch, sequence: wall X_MIN 0.1}",                // pas une liste
-        "{pose: launch}",                                          // pas de séquence
-        "{sequence: [wall X_MIN 0.1]}",                            // pas de pose
-        "{pose: 2 0 0, sequence: [wall X_MIN 0.1]}",               // hors table
-        "{pose: [1, 2], sequence: [wall X_MIN 0.1]}",              // mauvais type
-        "{pose: launch, sequence: [start, wall X_MIN 0.1]}",       // start pas en dernier
-        "{pose: launch, sequences: [wall X_MIN 0.1]}",             // faute de frappe
-        "{pose: launch, sequence: [wall X_MIN 0.1], sequence_yellow: [x]}", // faute en jaune
-        "juste du texte",
-    };
-    for (const auto& bad : bad_zones)
+    for (const char* yaml : { "",
+                              "sequence: [",
+                              "bonjour",
+                              "- a\n- b",
+                              "{sequence: [wall NORD 0.1]}",          // mur inconnu
+                              "{sequence: [goto 0 0]}",               // aucun mur
+                              "{sequence: []}",                       // vide
+                              "{sequence: wall X_MIN 0.1}",           // pas une liste
+                              "{pose: launch}",                       // pas de séquence
+                              "{pose: 2 0 0, sequence: [wall X_MIN 0.1]}",    // hors table
+                              "{pose: [1, 2], sequence: [wall X_MIN 0.1]}",   // mauvais type
+                              "{sequences: [wall X_MIN 0.1]}",        // faute de frappe
+                              "{zones: {}, sequence: [wall X_MIN 0.1]}",      // champ inconnu
+                              "{sequence: [wall X_MIN 0.1], sequence_yellow: [x]}" }) // jaune faux
     {
-        const std::string yaml = "default_zone: ok\nzones:\n  ok: {pose: launch, sequence: [wall "
-                                 "X_MIN 0.1]}\n  bad: "
-                                 + bad + "\n";
-        const Config c = load(yaml, true, START);
-        EXPECT_NE(c.find("ok"), nullptr) << bad;
-        EXPECT_EQ(c.find("bad"), nullptr) << bad;
-        EXPECT_EQ(c.errors.size(), 1u) << bad;
-        EXPECT_EQ(c.default_zone, "ok") << bad;
+        for (const bool blue : { true, false })
+        {
+            Config c;
+            EXPECT_NO_THROW(c = load(yaml, blue, START)) << yaml;
+            EXPECT_FALSE(c.valid()) << yaml;
+            EXPECT_FALSE(c.error.empty()) << yaml;
+            EXPECT_TRUE(c.steps.empty()) << yaml;
+        }
     }
-}
-
-TEST(RecalageSequence, BrokenFileNeverThrows)
-{
-    for (const char* yaml : { "", "zones: [", "zones: 3", "bonjour", "zones:\n\t- a", "- a\n- b" })
-    {
-        Config c;
-        EXPECT_NO_THROW(c = load(yaml, true, START)) << yaml;
-        EXPECT_TRUE(c.zones.empty()) << yaml;
-        EXPECT_FALSE(c.errors.empty()) << yaml;
-        EXPECT_TRUE(c.default_zone.empty()) << yaml;
-    }
-}
-
-TEST(RecalageSequence, MissingDefaultZoneIsReportedWithoutFallback)
-{
-    const Config c
-      = load("default_zone: x\nzones: {a: {pose: launch, sequence: [wall X_MIN 0.1]}}", true, START);
-    EXPECT_NE(c.find("a"), nullptr);
-    EXPECT_TRUE(c.default_zone.empty());
-    EXPECT_EQ(c.errors.size(), 1u);
 }
 
 // Le fichier livré doit être valide, dans les deux couleurs
@@ -184,8 +149,7 @@ TEST(RecalageSequence, ShippedFileIsValid)
     for (const bool blue : { true, false })
     {
         const Config c = load(content.str(), blue, START);
-        EXPECT_TRUE(c.errors.empty()) << c.errors.front();
-        EXPECT_EQ(c.default_zone, "depart");
-        EXPECT_EQ(c.zones.size(), 2u);
+        EXPECT_TRUE(c.valid()) << c.error;
+        EXPECT_EQ(c.steps.size(), 2u);
     }
 }

@@ -137,25 +137,18 @@ void GoalStrat::declareRecalageParameters()
     m_pre_match_motion_client = this->create_client<std_srvs::srv::SetBool>(
       "enable_pre_match_motion", rclcpp::ServicesQoS(), m_recalage_cb_group);
 
-    loadRecalageZones();
+    loadRecalage();
 
     // Conservés pour les abonnés tardifs (IHM relancée...)
     const auto l_latched = rclcpp::QoS(1).transient_local();
     m_pre_match_state_pub
       = this->create_publisher<std_msgs::msg::String>("pre_match_state", l_latched);
-    m_recalage_zones_pub
-      = this->create_publisher<krabi_msgs::msg::RecalageZones>("recalage_zones", l_latched);
-    publishRecalageZones();
+    m_recalage_pose_pub
+      = this->create_publisher<geometry_msgs::msg::PoseStamped>("recalage_pose", l_latched);
+    publishRecalagePose();
     publishPreMatchState();
 
-    // Les services ne font que déposer une demande : l'action s'exécute dans loop()
-    m_start_recalage_zone_srv = this->create_service<krabi_msgs::srv::StartRecalage>(
-      "start_recalage_zone",
-      [this](const std::shared_ptr<krabi_msgs::srv::StartRecalage::Request> req,
-             std::shared_ptr<krabi_msgs::srv::StartRecalage::Response> res)
-      { res->success = requestPreMatchAction(PRE_MATCH_RECALAGE, req->zone, res->message); },
-      rclcpp::ServicesQoS(),
-      m_recalage_cb_group);
+    // Le service et le topic ne font que déposer une demande : le recalage s'exécute dans loop()
     m_recalage_sub = this->create_subscription<std_msgs::msg::Bool>(
       "recalage",
       5,
@@ -164,7 +157,7 @@ void GoalStrat::declareRecalageParameters()
           std::string l_message; // déjà dans les logs
           if (msg->data)
           {
-              requestPreMatchAction(PRE_MATCH_RECALAGE, "", l_message);
+              requestRecalage(l_message);
           }
       },
       l_options);
@@ -172,66 +165,51 @@ void GoalStrat::declareRecalageParameters()
       "start_recalage",
       [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
              std::shared_ptr<std_srvs::srv::Trigger::Response> res)
-      { res->success = requestPreMatchAction(PRE_MATCH_RECALAGE, "", res->message); },
-      rclcpp::ServicesQoS(),
-      m_recalage_cb_group);
-    m_go_to_start_srv = this->create_service<std_srvs::srv::Trigger>(
-      "go_to_start",
-      [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
-             std::shared_ptr<std_srvs::srv::Trigger::Response> res)
-      { res->success = requestPreMatchAction(PRE_MATCH_GO_TO_START, "", res->message); },
+      { res->success = requestRecalage(res->message); },
       rclcpp::ServicesQoS(),
       m_recalage_cb_group);
 }
 
 /**
- * @brief Lit les zones de recalage. Toute erreur est signalée, sans empêcher le reste de tourner.
+ * @brief Lit la séquence de recalage. Toute erreur est signalée, sans empêcher le reste de
+ * tourner.
  */
-void GoalStrat::loadRecalageZones()
+void GoalStrat::loadRecalage()
 {
     const auto l_path = this->declare_parameter("recalage.file", std::string(""));
     std::ifstream l_file(l_path);
     if (!l_file.good())
     {
+        m_recalage_config.error = "fichier '" + l_path + "' introuvable";
+    }
+    else
+    {
+        std::stringstream l_content;
+        l_content << l_file.rdbuf();
+
+        recalage::Pose2D l_start;
+        l_start.x = m_start_pose_x;
+        l_start.y = m_start_pose_y;
+        l_start.theta = m_start_pose_theta;
+        m_recalage_config = recalage::load(l_content.str(), m_is_blue, l_start);
+    }
+
+    if (!m_recalage_config.valid())
+    {
         RCLCPP_ERROR(this->get_logger(),
-                     "Recalage : fichier de zones '%s' introuvable, recalage indisponible",
-                     l_path.c_str());
+                     "Recalage indisponible : %s",
+                     m_recalage_config.error.c_str());
         return;
     }
-    std::stringstream l_content;
-    l_content << l_file.rdbuf();
-
-    recalage::Pose2D l_start;
-    l_start.x = m_start_pose_x;
-    l_start.y = m_start_pose_y;
-    l_start.theta = m_start_pose_theta;
-    m_recalage_config = recalage::load(l_content.str(), m_is_blue, l_start);
-
-    for (const auto& l_error : m_recalage_config.errors)
-    {
-        RCLCPP_ERROR(this->get_logger(), "Recalage : %s", l_error.c_str());
-    }
-    for (const auto& l_zone : m_recalage_config.zones)
-    {
-        RCLCPP_INFO(this->get_logger(),
-                    "Recalage : zone '%s' (%s), %zu étapes%s",
-                    l_zone.name.c_str(),
-                    l_zone.label.c_str(),
-                    l_zone.steps.size(),
-                    l_zone.name == m_recalage_config.default_zone ? ", par défaut" : "");
-    }
+    RCLCPP_INFO(this->get_logger(), "Recalage : %zu étapes", m_recalage_config.steps.size());
 }
 
 /**
- * @brief Dépose une demande d'action avant match. Acceptée avec ou sans tirette, mais refusée
- * pendant l'initialisation (pinces en mouvement), en match, ou si une action est en cours.
- * @param a_zone zone de recalage ; vide = zone par défaut
+ * @brief Dépose une demande de recalage. Acceptée avec ou sans tirette, mais refusée pendant
+ * l'initialisation (pinces en mouvement), en match, ou si un recalage est en cours.
  */
-bool GoalStrat::requestPreMatchAction(PreMatchRequest a_request,
-                                      const std::string& a_zone,
-                                      std::string& a_message)
+bool GoalStrat::requestRecalage(std::string& a_message)
 {
-    const std::string l_zone = a_zone.empty() ? m_recalage_config.default_zone : a_zone;
     bool l_accepted = false;
 
     const State l_state = m_state;
@@ -246,26 +224,21 @@ bool GoalStrat::requestPreMatchAction(PreMatchRequest a_request,
     {
         a_message = "refusé : initialisation en cours";
     }
-    else if (m_pre_match_busy || m_pre_match_request != PRE_MATCH_NONE)
+    else if (m_pre_match_busy || m_recalage_requested)
     {
-        a_message = "refusé : une action avant match est déjà en cours";
+        a_message = "refusé : un recalage est déjà en cours";
     }
-    else if (a_request == PRE_MATCH_RECALAGE && m_recalage.use_lidar_loc)
+    else if (m_recalage.use_lidar_loc)
     {
         a_message = "refusé : recalage désactivé avec use_lidar_loc (AMCL publie map->odom)";
     }
-    else if (a_request == PRE_MATCH_RECALAGE && l_zone.empty())
+    else if (!m_recalage_config.valid())
     {
-        a_message = "refusé : aucune zone par défaut utilisable (voir les logs)";
-    }
-    else if (a_request == PRE_MATCH_RECALAGE && m_recalage_config.find(l_zone) == nullptr)
-    {
-        a_message = "refusé : zone '" + l_zone + "' inconnue ou désactivée (voir les logs)";
+        a_message = "refusé : " + m_recalage_config.error;
     }
     else
     {
-        m_pre_match_zone = l_zone;
-        m_pre_match_request = a_request;
+        m_recalage_requested = true;
         l_accepted = true;
         a_message = "accepté, résultat sur pre_match_state";
     }
@@ -274,13 +247,12 @@ bool GoalStrat::requestPreMatchAction(PreMatchRequest a_request,
 }
 
 /**
- * @brief Exécute l'action avant match demandée, s'il y en a une. Appelé depuis loop().
- * @return true si une action a été exécutée
+ * @brief Exécute le recalage demandé, s'il y en a un. Appelé depuis loop().
+ * @return true si un recalage a été exécuté
  */
-bool GoalStrat::handlePreMatchRequest()
+bool GoalStrat::handleRecalageRequest()
 {
-    const int l_request = m_pre_match_request.load();
-    if (l_request == PRE_MATCH_NONE)
+    if (!m_recalage_requested)
     {
         return false;
     }
@@ -288,20 +260,19 @@ bool GoalStrat::handlePreMatchRequest()
     if (m_tirette_filter.started() || m_chrono_running)
     {
         // Le match a démarré entre-temps : ne surtout pas écraser la pose du robot
-        m_pre_match_request = PRE_MATCH_NONE;
+        m_recalage_requested = false;
         return false;
     }
 
     m_pre_match_busy = true;
     m_pre_match_error.clear();
-    m_pre_match_step = l_request == PRE_MATCH_RECALAGE ? "préparation" : "retour au départ";
+    m_pre_match_step = "préparation";
     publishPreMatchState();
-    const recalage::Zone* l_zone = m_recalage_config.find(m_pre_match_zone);
-    m_pre_match_request = PRE_MATCH_NONE;
+    m_recalage_requested = false;
 
     // Avant d'activer les moteurs : la bonne pose, puis une cible sur place. Sinon Core
     // partirait vers son ancienne cible.
-    bool l_ok = l_request != PRE_MATCH_RECALAGE || (l_zone != nullptr && setZonePose(*l_zone));
+    bool l_ok = setInitialPose();
     if (l_ok)
     {
         stopPreMatchMotion();
@@ -309,30 +280,20 @@ bool GoalStrat::handlePreMatchRequest()
     }
     if (l_ok)
     {
-        l_ok = l_request == PRE_MATCH_RECALAGE ? runZone(*l_zone) : goToStartPose();
+        l_ok = runSequence();
         // Quel que soit le résultat : ne rien laisser traîner pour le match (vitesse forcée,
         // sens de marche imposé par override_gear...)
         stopPreMatchMotion();
         setPreMatchMotion(false);
     }
-    RCLCPP_INFO(this->get_logger(),
-                "Action avant match %s : %s",
-                l_request == PRE_MATCH_RECALAGE ? "recalage" : "go_to_start",
-                l_ok ? "réussie" : "ÉCHEC");
+    RCLCPP_INFO(this->get_logger(), "Recalage : %s", l_ok ? "réussi" : "ÉCHEC");
 
     if (!m_tirette_filter.started())
     {
-        const std::string l_error = l_ok                        ? ""
-                                    : m_pre_match_error.empty() ? "cause inconnue"
-                                                                : m_pre_match_error;
-        // Un recalage réussi efface tous les échecs ; go_to_start seulement les siens (il ne
-        // corrige pas la pose)
-        m_go_to_start_failure = l_request == PRE_MATCH_GO_TO_START ? l_error : "";
-        if (l_request == PRE_MATCH_RECALAGE)
-        {
-            m_recalage_failure = l_error;
-            m_recalage_done = l_ok ? l_zone->label : "";
-        }
+        m_recalage_done = l_ok;
+        m_recalage_failure = l_ok                        ? ""
+                             : m_pre_match_error.empty() ? "cause inconnue"
+                                                         : m_pre_match_error;
     }
     m_pre_match_busy = false;
     publishPreMatchState();
@@ -384,13 +345,12 @@ std::string GoalStrat::preMatchState() const
     {
         return "recalage: " + m_pre_match_step;
     }
-    if (!m_recalage_failure.empty() || !m_go_to_start_failure.empty())
+    if (!m_recalage_failure.empty())
     {
-        return "recalage_failed: "
-               + (m_recalage_failure.empty() ? m_go_to_start_failure : m_recalage_failure);
+        return "recalage_failed: " + m_recalage_failure;
     }
     const std::string l_text = l_state == State::WAIT_TIRETTE_IN ? "wait_tirette_in" : "ready";
-    return m_recalage_done.empty() ? l_text : l_text + ": recalé (" + m_recalage_done + ")";
+    return m_recalage_done ? l_text + ": recalé" : l_text;
 }
 
 /**
@@ -428,22 +388,24 @@ void GoalStrat::repeatPreMatchState()
     m_pre_match_state_pub->publish(l_msg);
 }
 
-void GoalStrat::publishRecalageZones()
+/**
+ * @brief Publie la pose où poser le robot avant le recalage (affichée par l'IHM). Rien si le
+ * recalage est indisponible.
+ */
+void GoalStrat::publishRecalagePose()
 {
-    krabi_msgs::msg::RecalageZones l_msg;
-    l_msg.default_zone = m_recalage_config.default_zone;
-    l_msg.errors = m_recalage_config.errors;
-    for (const auto& l_zone : m_recalage_config.zones)
+    if (!m_recalage_config.valid() || m_recalage.use_lidar_loc)
     {
-        krabi_msgs::msg::RecalageZone l_zone_msg;
-        l_zone_msg.name = l_zone.name;
-        l_zone_msg.label = l_zone.label;
-        l_zone_msg.x = l_zone.pose.x;
-        l_zone_msg.y = l_zone.pose.y;
-        l_zone_msg.theta = l_zone.pose.theta;
-        l_msg.zones.push_back(l_zone_msg);
+        return;
     }
-    m_recalage_zones_pub->publish(l_msg);
+    geometry_msgs::msg::PoseStamped l_msg;
+    l_msg.header.frame_id = "map";
+    l_msg.header.stamp = this->now();
+    l_msg.pose.position.x = m_recalage_config.pose.x;
+    l_msg.pose.position.y = m_recalage_config.pose.y;
+    l_msg.pose.orientation.z = std::sin(m_recalage_config.pose.theta / 2.);
+    l_msg.pose.orientation.w = std::cos(m_recalage_config.pose.theta / 2.);
+    m_recalage_pose_pub->publish(l_msg);
 }
 
 /**
@@ -849,15 +811,15 @@ bool GoalStrat::recalageBordure(Wall a_wall, double a_clearance, bool a_reverse)
 }
 
 /**
- * @brief Le robot est posé dans la zone : sa pose devient celle de la zone (approximative,
- * la séquence la corrige ensuite contre les murs).
+ * @brief Le robot a été posé à la pose de recalage : sa pose devient celle-ci (approximative, la
+ * séquence la corrige ensuite contre les murs).
  */
-bool GoalStrat::setZonePose(const recalage::Zone& a_zone)
+bool GoalStrat::setInitialPose()
 {
     auto l_request = std::make_shared<krabi_msgs::srv::CorrectPose::Request>();
-    l_request->x = a_zone.pose.x;
-    l_request->y = a_zone.pose.y;
-    l_request->theta = a_zone.pose.theta;
+    l_request->x = m_recalage_config.pose.x;
+    l_request->y = m_recalage_config.pose.y;
+    l_request->theta = m_recalage_config.pose.theta;
     l_request->set_x = l_request->set_y = l_request->set_theta = true;
     if (!callCorrectPose(l_request))
     {
@@ -868,32 +830,26 @@ bool GoalStrat::setZonePose(const recalage::Zone& a_zone)
 }
 
 /**
- * @brief Exécute la séquence d'une zone. S'arrête à la première étape en échec.
+ * @brief Exécute la séquence puis revient à la pose de départ. S'arrête à la première étape en
+ * échec.
  */
-bool GoalStrat::runZone(const recalage::Zone& a_zone)
+bool GoalStrat::runSequence()
 {
-    RCLCPP_INFO(this->get_logger(),
-                "Recalage zone '%s' (%s)",
-                a_zone.name.c_str(),
-                m_is_blue ? "bleu" : "jaune");
-    for (size_t i = 0; i < a_zone.steps.size(); ++i)
+    const auto& l_steps = m_recalage_config.steps;
+    const size_t l_total = l_steps.size() + 1; // + retour au départ
+    RCLCPP_INFO(this->get_logger(), "Recalage (%s)", m_is_blue ? "bleu" : "jaune");
+    for (size_t i = 0; i < l_total; ++i)
     {
-        RCLCPP_INFO(this->get_logger(),
-                    "Étape %zu/%zu : %s",
-                    i + 1,
-                    a_zone.steps.size(),
-                    a_zone.steps[i].text.c_str());
-        m_pre_match_step = std::to_string(i + 1) + "/" + std::to_string(a_zone.steps.size()) + " "
-                           + a_zone.steps[i].text;
+        const bool l_return = i == l_steps.size();
+        m_pre_match_step = std::to_string(i + 1) + "/" + std::to_string(l_total) + " "
+                           + (l_return ? std::string("retour au départ") : l_steps[i].text);
+        RCLCPP_INFO(this->get_logger(), "Étape %s", m_pre_match_step.c_str());
         publishPreMatchState();
-        if (!runStep(a_zone.steps[i]) || m_tirette_filter.started())
+        const bool l_ok = l_return ? goToStartPose() : runStep(l_steps[i]);
+        if (!l_ok || m_tirette_filter.started())
         {
             m_pre_match_error = "étape " + m_pre_match_step + " : " + m_pre_match_error;
-            RCLCPP_ERROR(this->get_logger(),
-                         "Recalage zone '%s' : arrêt à l'étape %zu (%s)",
-                         a_zone.name.c_str(),
-                         i + 1,
-                         a_zone.steps[i].text.c_str());
+            RCLCPP_ERROR(this->get_logger(), "Recalage : arrêt à l'étape %s", m_pre_match_step.c_str());
             return false;
         }
     }
@@ -911,8 +867,6 @@ bool GoalStrat::runStep(const recalage::Step& a_step)
     case recalage::Step::Type::ROTATE:
         return alignInPlace(Angle(a_step.theta),
                             rclcpp::Duration::from_seconds(m_recalage.align_timeout));
-    case recalage::Step::Type::START:
-        return goToStartPose();
     }
     return false;
 }
