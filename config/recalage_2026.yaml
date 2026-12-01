@@ -10,6 +10,7 @@
 #
 # sequence :
 #   wall <X_MIN|X_MAX|Y_MIN|Y_MAX> <dégagement>   dos au mur, corrige la pose, s'écarte (m)
+#   wall <MUR> <dégagement> front                 idem, mais face au mur (contact par l'avant)
 #   goto <x> <y>                                  va au point, en ligne droite
 #   rotate <degrés>                               s'oriente (cap absolu dans map)
 # Le retour à la pose de départ est automatique à la fin de la séquence.
@@ -17,6 +18,20 @@
 # !!! Il n'y a PAS d'évitement automatique : toujours essayer la séquence en simu, et vérifier
 #     que le robot a la place de passer et de pivoter.
 # Le robot s'arrête à 2 cm près : un dégagement de 0.10 donne 8 à 10 cm.
+
+# Réglages : facultatifs, valeur par défaut si absents (docs/RECALAGE.md, partie 6)
+settings:
+  contact_offset_back: 0.104  # m, axe des roues -> face arrière (mesuré)
+  contact_offset_front: 0.1195 # m, axe des roues -> face avant (pas remesuré)
+  min_push_dist: 0.02         # m, déplacement minimal avant d'accepter un contact
+  still_dist: 0.002           # m, déplacement maximal pour "immobile"
+  still_time: 0.3             # s, immobile pendant ce temps = contact
+  settle_time: 0.2            # s, poussée prolongée après le contact
+  push_timeout: 5.0           # s
+  align_timeout: 5.0          # s
+  service_timeout: 1.0        # s
+  max_correction_dist: 0.15   # m, correction refusée au-delà
+  max_correction_angle: 20    # degrés, idem pour le cap
 
 pose: launch
 

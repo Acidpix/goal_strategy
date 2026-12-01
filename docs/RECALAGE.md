@@ -60,6 +60,9 @@ Même bouton qu'avant (page Prépa, en bas à droite), avec une confirmation. Il
 `sudo systemctl restart krabi_color` : couleur relue, pose de départ, recalage et chrono remis à
 zéro. Il est **bloqué pendant un match**, sauf si le robot ne répond plus.
 
+Même effet avec le **bouton de relance** du robot (GPIO 12, broche 32), à tenir **2 s**. Ce bouton
+ne sait pas si un match est en cours : l'appui long évite une relance accidentelle.
+
 ---
 
 ## 2. En simulation
@@ -93,6 +96,8 @@ démarrage de `goal_strat`. **Pas besoin de recompiler** si le workspace est com
 L'IHM reçoit du robot la pose à afficher : rien à changer côté IHM.
 
 ```yaml
+settings:                 # facultatif : réglages (partie 6), valeur par défaut si absents
+  push_timeout: 5.0
 pose: launch              # où on pose le robot (facultatif, « launch » par défaut)
 sequence:                 # côté BLEU
   - wall X_MIN 0.10
@@ -115,9 +120,9 @@ sequence_yellow:          # facultatif : sinon, la symétrie de « sequence »
    recalage est indisponible. Cette raison est aussi la réponse au bouton de l'IHM.
 5. **Essayer en simu, dans les deux couleurs** (§4, « Vérifier »).
 
-Le fichier est lu strictement : champ inconnu, étape inconnue, coordonnée hors de la table
-(|x| > 1,40 ou |y| > 0,90), dégagement hors de 0–1 m ou séquence sans mur → recalage
-indisponible. Le reste du robot fonctionne normalement.
+Le fichier est lu strictement : champ ou réglage inconnu, réglage hors de ses bornes, étape
+inconnue, coordonnée hors de la table (|x| > 1,40 ou |y| > 0,90), dégagement hors de 0–1 m ou
+séquence sans mur → recalage indisponible. Le reste du robot fonctionne normalement.
 
 ---
 
@@ -128,6 +133,7 @@ indisponible. Le reste du robot fonctionne normalement.
 | Étape | Effet |
 |---|---|
 | `wall <MUR> <dégagement>` | S'oriente dos au mur, recule jusqu'au contact, corrige **le cap et une coordonnée** (x pour X_MIN/X_MAX, y pour Y_MIN/Y_MAX), puis s'écarte du mur de `dégagement` mètres (arrêt à 2 cm près : 0,10 donne 8 à 10 cm) |
+| `wall <MUR> <dégagement> front` | Idem, mais face au mur : contact par l'avant (`contact_offset_front`) |
 | `goto <x> <y>` | Va au point en ligne droite, en avant ou en arrière |
 | `rotate <degrés>` | S'oriente (cap absolu), sur place |
 
@@ -183,24 +189,30 @@ La pose de départ est celle où le robot est posé pour le match, et celle où 
 
 ## 6. Paramètres
 
-`goal_strat` (namespace `krabi_ns`), réglables dans
+Réglages du recalage, dans la section `settings` du fichier (facultatifs, modifiables sans
+recompiler) :
+
+| Réglage | Défaut | Rôle |
+|---|---|---|
+| `contact_offset_back` | 0,104 m | Axe des roues → face arrière (contact, mesuré) |
+| `contact_offset_front` | 0,1195 m | Axe des roues → face avant (contact `front`, pas remesuré) |
+| `still_dist` | 0,002 m | Déplacement maximal pour « immobile » |
+| `still_time` | 0,3 s | Durée d'immobilité = contact |
+| `min_push_dist` | 0,02 m | Déplacement minimal avant d'accepter un contact (un robot qui ne démarre pas est immobile sans être au mur) |
+| `settle_time` | 0,2 s | Poussée prolongée après le contact |
+| `push_timeout` | 5 s | Durée maximale de poussée |
+| `align_timeout` | 5 s | Durée maximale d'une rotation |
+| `max_correction_dist` | 0,15 m | Correction refusée au-delà (mauvais mur, objet, robot mal posé) |
+| `max_correction_angle` | 20° | Idem pour le cap (en degrés) |
+| `service_timeout` | 1 s | Attente des services `correct_pose`, `enable_pre_match_motion` |
+
+Paramètres ROS de `goal_strat` (namespace `krabi_ns`), passés par
 [`launch/goal_strat_launch.py`](../launch/goal_strat_launch.py) :
 
 | Paramètre | Défaut | Rôle |
 |---|---|---|
 | `recalage.file` | `config/recalage_2026.yaml` | Fichier du recalage (argument de launch `recalage_file`) |
 | `recalage.use_lidar_loc` | `false` | Vrai : AMCL publie `map → odom`, recalage refusé |
-| `recalage.contact_offset_back` | 0,104 m | Axe des roues → face arrière (contact) |
-| `recalage.contact_offset_front` | 0,104 m | Face avant (contact avant non utilisé) |
-| `recalage.still_dist` | 0,002 m | Déplacement maximal pour « immobile » |
-| `recalage.still_time` | 0,3 s | Durée d'immobilité = contact |
-| `recalage.min_push_dist` | 0,02 m | Déplacement minimal avant d'accepter un contact (un robot qui ne démarre pas est immobile sans être au mur) |
-| `recalage.settle_time` | 0,2 s | Poussée prolongée après le contact |
-| `recalage.timeout` | 5 s | Durée maximale de poussée |
-| `recalage.align_timeout` | 5 s | Durée maximale d'une rotation |
-| `recalage.max_correction_dist` | 0,15 m | Correction refusée au-delà (mauvais mur, objet, robot mal posé) |
-| `recalage.max_correction_angle` | 0,35 rad (20°) | Idem pour le cap |
-| `recalage.service_timeout` | 1 s | Attente des services `correct_pose`, `enable_pre_match_motion` |
 | `start_pose.x / y / theta` | `xRobotPos`… | Pose de départ, où le recalage ramène le robot |
 
 `main_strat` (Core) :
@@ -219,9 +231,10 @@ Rien de tout ceci n'a été essayé sur le vrai robot. Avant le premier essai :
 1. **Sens et force de poussée** : le robot recule-t-il bien vers le mur, à une vitesse sûre ?
    (Robot sur cales, puis contre un mur, main sur l'arrêt d'urgence.)
 2. **Détection du contact** : l'odométrie s'arrête-t-elle nettement au contact (roues
-   d'odométrie distinctes des roues motrices) ? Sinon, ajuster `still_dist` / `still_time`.
+   d'odométrie distinctes des roues motrices) ? Sinon, ajuster `still_dist` / `still_time` dans le fichier.
 3. **Distance axe des roues → arrière** : 104 mm (`contact_offset_back`). Vérifier sur le robot
-   complet, pare-chocs compris.
+   complet, pare-chocs compris. Idem pour l'avant (`contact_offset_front`, 119,5 mm noté dans
+   `start_ros_color.py`) avant d'utiliser un contact `front`.
 4. **Place pour pivoter** : le robot pivote à chaque étape ; vérifier que rien ne touche une
    bordure, y compris avant l'initialisation (le recalage sans tirette ne la lance pas).
 5. **Mètre ruban** : après un recalage, comparer la position réelle et la pose affichée (onglet
@@ -234,7 +247,7 @@ Rien de tout ceci n'a été essayé sur le vrai robot. Avant le premier essai :
 
 | Symptôme | Cause probable |
 |---|---|
-| `refusé :` suivi d'une erreur sur une étape, un champ ou le fichier | Faute dans le YAML (aussi dans les logs de `goal_strat` au démarrage) |
+| `refusé :` suivi d'une erreur sur une étape, un réglage, un champ ou le fichier | Faute dans le YAML (aussi dans les logs de `goal_strat` au démarrage) |
 | `refusé : initialisation en cours` / `uniquement avant le match` / `un recalage est déjà en cours` | Attendre la fin, ou RESTART COLOR après un match |
 | `refusé : recalage désactivé avec use_lidar_loc` | Lancé avec la localisation lidar (AMCL) |
 | `pas de contact avec le mur` | Le robot n'est pas allé jusqu'au mur en 5 s : trop loin, ou bloqué |
@@ -258,15 +271,16 @@ Rien de tout ceci n'a été essayé sur le vrai robot. Avant le premier essai :
   main-strategy), qui ne modifie que `map → odom` : l'odométrie n'est jamais réinitialisée (REP 105).
 - **Moteurs avant le match** : `goal_strat` les active par `enable_pre_match_motion` (Core),
   seulement pendant l'action. Core les coupe si `goal_strat` se tait plus d'une seconde.
-- **Tirette** : le match ne démarre que sur insérée **puis** retirée (`TiretteFilter`, commun à
-  Core et `goal_strat`). Tirette retirée pendant un recalage : la séquence s'arrête, le match part.
+- **Tirette** : le match ne démarre que sur insérée **puis** retirée (Core et `goal_strat`).
+  `krabi_gpio` ne publie « insérée » qu'après 1 s de contact stable : un rebond à l'insertion ne
+  lance pas le match. Tirette retirée pendant un recalage : la séquence s'arrête, le match part.
 - **IHM** : `pre_match_state` (texte, répété chaque seconde) et `recalage_pose`
   (`geometry_msgs/PoseStamped`), publiés par `goal_strat` ; service `start_recalage`
   (`std_srvs/Trigger`).
 
 | Fichier | Contenu |
 |---|---|
-| `goal_strategy/config/recalage_2026.yaml` | Pose et séquence |
+| `goal_strategy/config/recalage_2026.yaml` | Réglages, pose et séquence |
 | `goal_strategy/src/goal/recalage_sequence.cpp` | Lecture du YAML, symétrie (sans ROS, testé) |
 | `goal_strategy/src/goal/recalage.cpp` | Exécution, services, état |
 | `main-strategy/src/map_odom_publisher.cpp` | `map → odom`, service `correct_pose` |

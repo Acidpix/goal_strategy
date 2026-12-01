@@ -119,6 +119,61 @@ bool parseSequence(const YAML::Node& a_node, std::vector<Step>& a_steps, std::st
     return true;
 }
 
+/// Section "settings" : nombres strictement positifs, bornés pour attraper les fautes d'unité
+bool parseSettings(const YAML::Node& a_node, Settings& a_settings, std::string& a_error)
+{
+    struct Entry
+    {
+        const char* name;
+        double* value;
+        double max;
+        bool degrees;
+    };
+    const Entry l_entries[] = {
+        { "contact_offset_back", &a_settings.contact_offset_back, 0.3, false },
+        { "contact_offset_front", &a_settings.contact_offset_front, 0.3, false },
+        { "min_push_dist", &a_settings.min_push_dist, 0.2, false },
+        { "still_dist", &a_settings.still_dist, 0.05, false },
+        { "still_time", &a_settings.still_time, 5., false },
+        { "settle_time", &a_settings.settle_time, 5., false },
+        { "push_timeout", &a_settings.push_timeout, 30., false },
+        { "align_timeout", &a_settings.align_timeout, 30., false },
+        { "service_timeout", &a_settings.service_timeout, 10., false },
+        { "max_correction_dist", &a_settings.max_correction_dist, 0.5, false },
+        { "max_correction_angle", &a_settings.max_correction_angle, 90., true },
+    };
+    if (!a_node.IsMap())
+    {
+        a_error = "settings : attendu 'nom: valeur'";
+        return false;
+    }
+    for (const auto& l_item : a_node)
+    {
+        const auto l_key = l_item.first.as<std::string>();
+        const Entry* l_entry = nullptr;
+        for (const auto& l_candidate : l_entries)
+        {
+            l_entry = l_key == l_candidate.name ? &l_candidate : l_entry;
+        }
+        double l_value = 0.;
+        if (l_entry == nullptr)
+        {
+            a_error = "settings : réglage inconnu '" + l_key + "'";
+            return false;
+        }
+        if (!l_item.second.IsScalar() || !toDouble(l_item.second.as<std::string>(), l_value)
+            || l_value <= 0. || l_value > l_entry->max)
+        {
+            std::ostringstream l_max;
+            l_max << l_entry->max;
+            a_error = "settings : " + l_key + " doit être un nombre entre 0 et " + l_max.str();
+            return false;
+        }
+        *l_entry->value = l_entry->degrees ? degToRad(l_value) : l_value;
+    }
+    return true;
+}
+
 bool parseFile(const YAML::Node& a_root,
                bool a_is_blue,
                const Pose2D& a_start_pose,
@@ -126,7 +181,7 @@ bool parseFile(const YAML::Node& a_root,
                std::string& a_error)
 {
     static const std::set<std::string> l_known
-      = { "pose", "pose_yellow", "sequence", "sequence_yellow" };
+      = { "settings", "pose", "pose_yellow", "sequence", "sequence_yellow" };
     if (!a_root.IsMap())
     {
         a_error = "contenu invalide";
@@ -140,6 +195,11 @@ bool parseFile(const YAML::Node& a_root,
             a_error = "champ inconnu '" + l_key + "'";
             return false;
         }
+    }
+
+    if (a_root["settings"] && !parseSettings(a_root["settings"], a_config.settings, a_error))
+    {
+        return false;
     }
 
     // Les deux couleurs sont toujours vérifiées : une faute dans la version jaune doit se voir
@@ -207,10 +267,12 @@ bool parseStep(const std::string& a_text, Step& a_step, std::string& a_error)
     if (l_words[0] == "wall")
     {
         a_step.type = Step::Type::WALL;
-        if (l_words.size() != 3 || !parseWall(l_words[1], a_step.wall)
-            || !toDouble(l_words[2], a_step.clearance))
+        a_step.front = l_words.size() == 4 && l_words[3] == "front";
+        if (l_words.size() < 3 || l_words.size() > 4 || !parseWall(l_words[1], a_step.wall)
+            || !toDouble(l_words[2], a_step.clearance)
+            || (l_words.size() == 4 && !a_step.front && l_words[3] != "back"))
         {
-            a_error += "attendu 'wall X_MIN|X_MAX|Y_MIN|Y_MAX dégagement'";
+            a_error += "attendu 'wall X_MIN|X_MAX|Y_MIN|Y_MAX dégagement [front|back]'";
             return false;
         }
         if (a_step.clearance < 0. || a_step.clearance > kMaxClearance)

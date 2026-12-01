@@ -51,7 +51,6 @@
 #include "goal_strategy/recalage_sequence.h"
 #include "goal_strategy/subscriptionCreator.h"
 #include "krabilib/pose.h"
-#include "krabilib/tirette_filter.h"
 
 // The distance to a goal (in m)
 #define REACH_DIST 0.02                            // m
@@ -126,32 +125,21 @@ private:
     void startLinear();
     void recalage_bordure();
 
-    // ---- Recalage automatique sur bordure ----
-    bool recalageBordure(Wall a_wall, double a_clearance, bool a_reverse = true);
-    void loadRecalage();
-    bool setInitialPose();
-    bool runSequence();
-    bool runStep(const recalage::Step& a_step);
-    bool alignInPlace(Angle a_angle, rclcpp::Duration a_timeout);
-    bool waitForWallContact(rclcpp::Duration a_timeout);
-    bool callCorrectPose(krabi_msgs::srv::CorrectPose::Request::SharedPtr a_request);
-    void updateMotorsCurrent(krabi_msgs::msg::MotorsCurrent::SharedPtr a_msg);
-    void declareRecalageParameters();
-
-    // ---- Recalage avant match (service start_recalage, topic recalage) ----
+    // ---- Recalage sur bordures avant le match (src/goal/recalage.cpp) ----
+    void initRecalage();
     bool requestRecalage(std::string& a_message);
     bool handleRecalageRequest();
-    bool preMatchFail(const std::string& a_reason);
-    std::string preMatchState() const;
-    void publishPreMatchState();
-    void repeatPreMatchState();
-    void publishRecalagePose();
-    bool setPreMatchMotion(bool a_enable);
-    bool goToStartPose();
+    bool recalageBordure(Wall a_wall, double a_clearance, bool a_reverse);
+    bool waitForWallContact();
     bool goToPosition(double a_x, double a_y);
-    void stopPreMatchMotion();
+    bool alignInPlace(Angle a_angle);
+    bool correctPose(double a_x, double a_y, double a_theta, bool a_set_x, bool a_set_y);
+    bool setPreMatchMotion(bool a_enable);
+    void stopRecalageMotion();
     bool sleepUnlessMatch(double a_seconds);
-    bool getOdomStamp(rclcpp::Time& a_stamp);
+    bool recalageFail(const std::string& a_reason);
+    std::string preMatchState() const;
+    void publishPreMatchState(bool a_repeat = false);
     void checkStopMatch();
     bool checkFunnyAction();
 
@@ -261,7 +249,14 @@ private:
     rclcpp::Time m_moving_timeout_deadline;
     bool m_funny_action_counted;
     krabi_msgs::msg::StratMovement m_strat_mvnt;
-    TiretteFilter m_tirette_filter; // insérée (armed) puis retirée (started)
+    // Le robot peut démarrer sans tirette : le match ne part que si elle a été vue insérée, puis
+    // retirée (krabi_gpio filtre les rebonds du contact). Écrits par updateTirette().
+    std::atomic<bool> m_tirette{ true }; // true = retirée
+    std::atomic<bool> m_tirette_inserted{ false };
+    bool matchStarted() const
+    {
+        return m_tirette_inserted && m_tirette;
+    }
     float m_vacuum_level;
     int m_vacuum_state;
     bool m_all_done_do_funny = false;
@@ -300,47 +295,30 @@ private:
     bool m_garde_manger_orient_timeout = false;
     bool m_caisse_orient_timeout = false;
 
-    // ---- Recalage automatique sur bordure ----
-    struct RecalageParams
-    {
-        double contact_offset_back; // m, base_link -> face arrière (contact mur)
-        double contact_offset_front; // m, base_link -> face avant
-        double still_dist;     // m, déplacement max pour considérer le robot immobile
-        double still_time;     // s, durée d'immobilité = contact
-        double settle_time;    // s, attente après contact avant de corriger
-        double timeout;        // s, timeout global de la poussée
-        double align_timeout;  // s, timeout de l'alignement
-        double service_timeout; // s, attente de la réponse de correct_pose
-        double min_push_dist;  // m, déplacement minimal avant d'accepter un contact
-        double max_correction_dist;  // m, correction refusée au-delà
-        double max_correction_angle; // rad, correction refusée au-delà
-        bool use_lidar_loc;    // si vrai : recalage désactivé (AMCL publie map->odom)
-    } m_recalage;
-    rclcpp::CallbackGroup::SharedPtr m_recalage_cb_group;
-    rclcpp::Client<krabi_msgs::srv::CorrectPose>::SharedPtr m_correct_pose_client;
-    rclcpp::Subscription<krabi_msgs::msg::MotorsCurrent>::SharedPtr m_motors_current_sub;
-    std::atomic<bool> m_left_wheel_stalled{ false };
-    std::atomic<bool> m_right_wheel_stalled{ false };
-
-    // ---- Actions avant match ----
-    double m_start_pose_x, m_start_pose_y, m_start_pose_theta; // pose de départ (map)
+    // ---- Recalage sur bordures avant le match ----
+    recalage::Config m_recalage_config; // lu au démarrage, puis en lecture seule
+    recalage::Pose2D m_start_pose;      // pose de départ (map), où le recalage ramène le robot
+    bool m_use_lidar_loc = false;       // AMCL publie map -> odom : recalage refusé
     std::atomic<bool> m_recalage_requested{ false };
-    recalage::Config m_recalage_config;
-    std::atomic<bool> m_pre_match_busy{ false };
+    std::atomic<bool> m_recalage_busy{ false };
+    std::atomic<bool> m_wheels_stalled{ false }; // motors_current : les deux roues calées
     // Le chrono de Core a diminué : un match est en cours, même si goal_strat vient de redémarrer
     // (respawn) et attend la tirette
     std::atomic<bool> m_chrono_running{ false };
     double m_last_remaining_s = -1.; // callback remaining_time seulement
     // Utilisés seulement par le thread de loop()
-    std::string m_pre_match_step;         // étape en cours
-    std::string m_pre_match_error;        // première erreur de l'action en cours
-    bool m_recalage_done = false;         // le dernier recalage a réussi
-    std::string m_recalage_failure;       // cause d'échec du dernier recalage
+    std::string m_recalage_step;    // étape en cours
+    std::string m_recalage_error;   // première erreur du recalage en cours
+    bool m_recalage_done = false;   // le dernier recalage a réussi
+    std::string m_recalage_failure; // cause d'échec du dernier recalage
     std::mutex m_pre_match_state_mutex;
-    std::string m_pre_match_state_sent;   // dernier état publié (protégé par le mutex)
+    std::string m_pre_match_state_sent; // dernier état publié (protégé par le mutex)
+    rclcpp::CallbackGroup::SharedPtr m_recalage_cb_group;
+    rclcpp::Client<krabi_msgs::srv::CorrectPose>::SharedPtr m_correct_pose_client;
+    rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr m_pre_match_motion_client;
+    rclcpp::Subscription<krabi_msgs::msg::MotorsCurrent>::SharedPtr m_motors_current_sub;
     rclcpp::Publisher<std_msgs::msg::String>::SharedPtr m_pre_match_state_pub;
     rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr m_recalage_pose_pub;
     rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr m_recalage_sub; // bouton de l'IHM
     rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr m_start_recalage_srv;
-    rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr m_pre_match_motion_client;
 };

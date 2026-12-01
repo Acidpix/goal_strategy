@@ -90,6 +90,8 @@ TEST(RecalageSequence, BadStepsAreRefused)
                               "wall X_MIN",
                               "wall NORD 0.1",
                               "wall X_MIN 0.1 0.2",
+                              "wall X_MIN 0.1 avant",
+                              "wall X_MIN 0.1 front 2",
                               "wall X_MIN 0,1",
                               "wall X_MIN -0.1",
                               "wall X_MIN 3",
@@ -110,6 +112,38 @@ TEST(RecalageSequence, BadStepsAreRefused)
     }
 }
 
+TEST(RecalageSequence, FrontContactIsOptional)
+{
+    const Config c = load("sequence: [wall X_MIN 0.1, wall Y_MIN 0.1 front, wall Y_MAX 0.1 back]",
+                          false,
+                          START);
+    ASSERT_TRUE(c.valid()) << c.error;
+    EXPECT_FALSE(c.steps[0].front);
+    EXPECT_TRUE(c.steps[1].front);
+    EXPECT_FALSE(c.steps[2].front);
+    EXPECT_EQ(c.steps[0].wall, Wall::X_MAX) << "symétrie jaune inchangée";
+}
+
+TEST(RecalageSequence, SettingsHaveDefaultsAndCanBeOverridden)
+{
+    const recalage::Settings defaults;
+    const Config c = load("sequence: [wall X_MIN 0.1]", true, START);
+    ASSERT_TRUE(c.valid()) << c.error;
+    EXPECT_DOUBLE_EQ(c.settings.contact_offset_back, defaults.contact_offset_back);
+    EXPECT_DOUBLE_EQ(c.settings.push_timeout, defaults.push_timeout);
+
+    const Config o = load(
+      "{settings: {contact_offset_front: 0.11, push_timeout: 7, max_correction_angle: 10},"
+      " sequence: [wall X_MIN 0.1]}",
+      true,
+      START);
+    ASSERT_TRUE(o.valid()) << o.error;
+    EXPECT_DOUBLE_EQ(o.settings.contact_offset_front, 0.11);
+    EXPECT_DOUBLE_EQ(o.settings.push_timeout, 7.);
+    EXPECT_NEAR(o.settings.max_correction_angle, M_PI / 18, 1e-9) << "degrés dans le fichier";
+    EXPECT_DOUBLE_EQ(o.settings.still_time, defaults.still_time) << "les autres restent par défaut";
+}
+
 // Un fichier faux désactive le recalage, avec la raison, sans jamais lever d'exception
 TEST(RecalageSequence, BadFileDisablesTheRecalage)
 {
@@ -126,7 +160,14 @@ TEST(RecalageSequence, BadFileDisablesTheRecalage)
                               "{pose: [1, 2], sequence: [wall X_MIN 0.1]}",   // mauvais type
                               "{sequences: [wall X_MIN 0.1]}",        // faute de frappe
                               "{zones: {}, sequence: [wall X_MIN 0.1]}",      // champ inconnu
-                              "{sequence: [wall X_MIN 0.1], sequence_yellow: [x]}" }) // jaune faux
+                              "{sequence: [wall X_MIN 0.1], sequence_yellow: [x]}", // jaune faux
+                              "{settings: {timeout: 5}, sequence: [wall X_MIN 0.1]}", // inconnu
+                              "{settings: {push_timeout: -1}, sequence: [wall X_MIN 0.1]}",
+                              "{settings: {push_timeout: 0}, sequence: [wall X_MIN 0.1]}",
+                              "{settings: {contact_offset_back: 104}, sequence: [wall X_MIN 0.1]}", // mm
+                              "{settings: {still_time: abc}, sequence: [wall X_MIN 0.1]}",
+                              "{settings: {still_time: [1]}, sequence: [wall X_MIN 0.1]}",
+                              "{settings: 3, sequence: [wall X_MIN 0.1]}" })
     {
         for (const bool blue : { true, false })
         {

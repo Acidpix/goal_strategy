@@ -43,14 +43,32 @@ struct Step
     Type type = Type::GOTO;
     Wall wall = Wall::X_MIN;
     double clearance = 0.; // m
+    bool front = false;    // contact par l'avant (par défaut : par l'arrière)
     double x = 0., y = 0.; // m
     double theta = 0.;     // rad
     std::string text;      // texte d'origine, pour les logs et l'IHM
 };
 
+/// Réglages (section "settings" du fichier, toutes les valeurs sont facultatives)
+struct Settings
+{
+    double contact_offset_back = 0.104;   // m, axe des roues -> face arrière (mesuré)
+    double contact_offset_front = 0.1195; // m, axe des roues -> face avant (start_ros_color.py)
+    double min_push_dist = 0.02;        // m, déplacement minimal avant d'accepter un contact
+    double still_dist = 0.002;          // m, déplacement maximal pour "immobile"
+    double still_time = 0.3;            // s, immobile pendant ce temps = contact
+    double settle_time = 0.2;           // s, poussée prolongée après le contact
+    double push_timeout = 5.0;          // s
+    double align_timeout = 5.0;         // s
+    double service_timeout = 1.0;       // s, correct_pose et enable_pre_match_motion
+    double max_correction_dist = 0.15;  // m, correction refusée au-delà
+    double max_correction_angle = 0.35; // rad (en degrés dans le fichier)
+};
+
 /// Recalage prêt à l'emploi pour la couleur du robot
 struct Config
 {
+    Settings settings;
     Pose2D pose;             // où on pose le robot
     std::vector<Step> steps; // le retour à la pose de départ n'en fait pas partie
     std::string error;       // vide si le fichier est utilisable

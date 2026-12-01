@@ -675,7 +675,7 @@ GoalStrat::GoalStrat()
         &GoalStrat::grabFlipDropCallback, this, std::placeholders::_1, std::placeholders::_2));
 #endif
 
-    declareRecalageParameters(); // recalage bordure (src/goal/recalage.cpp)
+    initRecalage(); // recalage sur bordures (src/goal/recalage.cpp)
 
     m_timer = this->create_wall_timer(100ms, std::bind(&GoalStrat::loop, this));
 }
@@ -709,7 +709,7 @@ void GoalStrat::publishAll()
         usleep(50000);
         if (i % 20 == 0)
         {
-            repeatPreMatchState();
+            publishPreMatchState(true);
         }
         updateCurrentPose();
         checkFunnyAction();
@@ -777,7 +777,9 @@ void GoalStrat::updateDigitalReads([[maybe_unused]] std_msgs::msg::Byte::SharedP
  */
 void GoalStrat::updateTirette(std_msgs::msg::Bool::SharedPtr tirette)
 {
-    if (m_tirette_filter.update(tirette->data))
+    m_tirette = tirette->data;
+    m_tirette_inserted = m_tirette_inserted || !tirette->data;
+    if (matchStarted())
     {
         // Sans attendre loop(), bloquée plusieurs secondes si l'initialisation est en cours
         publishPreMatchState();
@@ -1520,7 +1522,7 @@ void GoalStrat::loop()
             break;
         }
         RCLCPP_INFO_STREAM(this->get_logger(), "Waiting for tirette to be in" << std::endl);
-        if (m_tirette_filter.armed())
+        if (m_tirette_inserted)
         {
             RCLCPP_INFO_STREAM(this->get_logger(), "Tirette is in!" << std::endl);
 
@@ -1548,7 +1550,7 @@ void GoalStrat::loop()
         }
         RCLCPP_INFO_STREAM(this->get_logger(), "Waiting for tirette to be out" << std::endl);
 
-        if (m_state == State::WAIT_TIRETTE && m_tirette_filter.started()
+        if (m_state == State::WAIT_TIRETTE && matchStarted()
             && m_remainig_time > rclcpp::Duration(1, 0))
         {
             RCLCPP_INFO_STREAM(this->get_logger(), "Go for Run!" << std::endl);

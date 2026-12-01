@@ -127,11 +127,6 @@ if(BUILD_TESTING)
   ament_target_dependencies(test_geometry
     rclcpp geometry_msgs tf2_eigen tf2_ros tf2_geometry_msgs diagnostic_updater)
 
-  ament_add_gtest(test_tirette_filter
-    test/test_tirette_filter.cpp
-  )
-  target_include_directories(test_tirette_filter PRIVATE include)
-
   ament_add_gtest(test_recalage_sequence
     test/test_recalage_sequence.cpp
     src/goal/recalage_sequence.cpp
