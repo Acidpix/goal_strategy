@@ -67,10 +67,12 @@ ne sait pas si un match est en cours : l'appui long évite une relance accidente
 
 ## 2. En simulation
 
-La tirette simulée démarre **absente**, comme sur le robot.
+Par défaut, le match démarre tout seul, comme avant : la tirette simulée est insérée à 9 s et
+retirée à 14 s. Pour essayer le recalage, il faut piloter la tirette à la main avec
+`auto_start:=False` : elle démarre alors **absente**, comme sur le robot.
 
 ```bash
-krabiRunAndSimu gz_world:=table2026Full.world   # alias du README de krabi ; avec les caisses
+krabiRunAndSimu gz_world:=table2026Full.world auto_start:=False   # alias du README de krabi
 # Recalage :
 ros2 service call /krabi_ns/start_recalage std_srvs/srv/Trigger
 # Tirette :
@@ -81,7 +83,6 @@ ros2 topic echo /krabi_ns/pre_match_state
 ros2 topic echo --qos-durability transient_local /krabi_ns/recalage_pose
 ```
 
-- `auto_start:=True` : ancien comportement, tirette insérée à 9 s et retirée à 14 s.
 - `recalage_file:=/chemin/vers/recalage.yaml` : essayer un autre fichier sans toucher au fichier
   livré.
 - L'IHM marche aussi face à la simu : `python3 krabi_gui.py --simu` dans `krabi_gui/krabi_gui`.
